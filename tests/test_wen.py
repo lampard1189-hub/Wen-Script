@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src.lexer.lexer import Lexer
 from src.parser.parser import Parser
-from src.compiler.semantic import SemanticAnalyzer
+from src.compiler.semantic import SemanticAnalyzer, SemanticError
 from src.compiler.codegen import LLVMCodeGenerator, CodegenError
 
 
@@ -84,6 +84,46 @@ print(result)
 
         with self.assertRaises(Exception):
             SemanticAnalyzer().analyze(tree)
+
+
+class TestFunctionSemantics(unittest.TestCase):
+
+    def analyze(self, source):
+        tree = Parser(Lexer(source).tokenize()).parse()
+        analyzer = SemanticAnalyzer()
+        analyzer.analyze(tree)
+        return analyzer
+
+    def test_nested_calls_and_return_types(self):
+        analyzer = self.analyze("""
+fn base() { return 4 }
+fn twice(n) { return n * 2 }
+fn sum(a, b) { return a + b }
+fn fraction() { return 0.25 }
+let total = sum(twice(base()), base())
+let part = fraction()
+""")
+        self.assertEqual(analyzer.symbols["total"], "number")
+        self.assertEqual(analyzer.symbols["part"], "decimal")
+
+    def test_invalid_function_calls(self):
+        for call, message in [
+            ("missing()", "Undefined function 'missing'"),
+            ("twice()", "expects 1 arguments, but received 0"),
+            ("twice(1, 2)", "expects 1 arguments, but received 2"),
+            ('twice("text")', "Function arguments must be numeric"),
+            ("twice(unknown)", "Undefined variable 'unknown'"),
+        ]:
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(SemanticError, message):
+                    self.analyze(f"""
+fn twice(n) {{ return n * 2 }}
+let result = {call}
+""")
+
+    def test_undefined_variable_in_function_body(self):
+        with self.assertRaisesRegex(SemanticError, "Undefined variable 'missing'"):
+            self.analyze("fn broken(n) { return n + missing }")
 
 
 class TestWenCodegen(unittest.TestCase):
